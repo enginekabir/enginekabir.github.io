@@ -19,7 +19,7 @@ beforeAll(async () => {
   await pool.query(schema);
 });
 beforeEach(async () => {
-  await pool.query("TRUNCATE purchases CASCADE; UPDATE wallets SET balance=500000");
+  await pool.query("TRUNCATE wallets CASCADE; INSERT INTO wallets VALUES ('demo',500000)");
   logs.length = 0;
 });
 afterAll(async () => {
@@ -80,4 +80,36 @@ test('a failed ledger insert rolls back the balance and key', async () => {
     await pool.query('ALTER TABLE entries DROP CONSTRAINT fault');
   }
   await buy().expect(201);
+});
+
+test('keys isolate wallet reads, replays, metrics and provider operations', async () => {
+  const a = 'a'.repeat(40), b = 'b'.repeat(40);
+  const secured = request(createApp(pool, line => logs.push(line), JSON.stringify({alice:a,bob:b})));
+  const auth = (req, key) => req.set('Authorization','Bearer ' + key);
+  await secured.get('/wallet').expect(401);
+  await auth(secured.get('/metrics'),'wrong').expect(401);
+  const order = key => auth(secured.post('/purchases'),key)
+    .set('Idempotency-Key','shared-key').send({phone, plan:'small'}).expect(201);
+  const {body:{id}} = await order(a);
+  expect((await auth(secured.get('/wallet'),b)).body.balance).toBe(500000);
+  await auth(secured.post('/simulator/'+id),b).send({outcome:'failure'}).expect(409);
+  await auth(secured.post('/purchases/'+id+'/reconcile'),b).send({}).expect(404);
+  expect((await order(b)).body.id).not.toBe(id);
+  expect((await auth(secured.get('/metrics'),a)).body).toMatchObject({pending:1,drift_kobo:0});
+  expect(logs.join()).not.toContain(a);
+});
+
+test('invalid authentication configuration fails closed', () => {
+  for (const config of ['{}','{"demo":"short"}','null']) {
+    expect(() => createApp(pool, console.log, config)).toThrow();
+  }
+});
+
+test('ledger drift reports a discrepancy and tracks pending and refunded purchases', async () => {
+  const { body: { id } } = await buy();
+  await resolve(id, 'failure').expect(204);
+  await check(id).expect(200);
+  expect((await api.get('/metrics')).body).toMatchObject({pending:0, refunds:1, drift_kobo:0});
+  await pool.query("UPDATE wallets SET balance=balance-50 WHERE id='demo'");
+  expect((await api.get('/metrics')).body.drift_kobo).toBe(-50);
 });

@@ -1,7 +1,9 @@
 const el = id => document.getElementById(id);
 const money = kobo => (kobo / 100).toLocaleString('en-NG', { style: 'currency', currency: 'NGN' });
+let token = '';
+function auth() { return token ? { Authorization: 'Bearer ' + token } : {}; }
 async function send(path, body = {}, key) {
-  const headers = { 'Content-Type': 'application/json' };
+  const headers = { ...auth(), 'Content-Type': 'application/json' };
   if (key) headers['Idempotency-Key'] = key;
   const response = await fetch(path, { method: 'POST', headers, body: JSON.stringify(body) });
   if (response.status === 204) return;
@@ -28,7 +30,20 @@ function buy(count) {
   });
 }
 async function refresh() {
-  const { balance, purchases } = await (await fetch('/wallet')).json();
+  const response = await fetch('/wallet', {headers: auth()});
+  if (response.status === 401) {
+    el('login').hidden = false;
+    el('order').hidden = true;
+    el('notice').textContent = 'Enter a valid local wallet key to continue.';
+    return;
+  }
+  if (!response.ok) throw Error('Cannot reach the wallet');
+  el('login').hidden = true;
+  el('order').hidden = false;
+  const { balance, purchases } = await response.json();
+  const metrics = await (await fetch('/metrics', {headers: auth()})).json();
+  el('metrics').textContent = 'Pending: ' + metrics.pending + '   /   Refunds: ' + metrics.refunds +
+    '   /   Ledger difference: ' + money(metrics.drift_kobo);
   el('balance').textContent = money(balance);
   el('history').replaceChildren();
   if (!purchases) el('history').textContent = 'Your first purchase will appear here.';
@@ -58,6 +73,12 @@ async function refresh() {
     el('history').append(row);
   }
 }
+el('login').onsubmit = e => {
+  e.preventDefault();
+  token = el('key').value;
+  el('key').value = '';
+  run(async () => 'Wallet unlocked for this page.');
+};
 el('order').onsubmit = e => { e.preventDefault(); buy(1); };
 el('race').onclick = () => buy(20);
 refresh().catch(() => { el('notice').textContent = 'Cannot reach the wallet.'; });
