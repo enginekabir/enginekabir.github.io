@@ -1,6 +1,8 @@
 # Relay Wallet
 
-A new AI-assisted implementation of a mobile data wallet simulator. It demonstrates how to handle retries and uncertain provider outcomes using Node.js, Express and PostgreSQL. All balances, plans, phone numbers and provider replies are simulated. There is no connection to a payment network.
+Relay Wallet is a local simulator for buying mobile data with a prepaid wallet. Try sending the same purchase 20 times, then check the balance. You should see a single debit. If the provider times out, the purchase stays pending until a status check confirms success or failure.
+
+The app uses Node.js, Express and PostgreSQL. It uses fictional data plans and simulated provider responses. No money moves and no mobile data is delivered.
 
 ## Run locally
 
